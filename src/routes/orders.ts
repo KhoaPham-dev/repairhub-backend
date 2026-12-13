@@ -348,7 +348,8 @@ const TERMINAL_STATUSES = ['DA_GIAO', 'HUY_TRA_MAY'];
 // (taken after the order's most recent real status transition) as evidence
 // before the transition is allowed. DA_GIAO is intentionally excluded: an
 // order may go straight to DA_GIAO without ever passing through SUA_XONG,
-// and that is accepted as-is — no evidence is required for DA_GIAO.
+// and that is accepted as-is — no evidence is required for DA_GIAO. DA_GIAO
+// does require a quotation > 0 (warranty orders are exempt); see PUT /:id/status.
 const EVIDENCE_REQUIRED_STATUSES = ['SUA_XONG', 'HUY_TRA_MAY'];
 
 // A source order may have multiple warranty orders: <src>-BH, <src>-BH2,
@@ -830,7 +831,10 @@ router.patch('/:id', asyncHandler(async (req: Request, res: Response) => {
 
 router.put('/:id/status', asyncHandler(async (req: Request, res: Response) => {
   const { status, notes } = req.body as { status: string; notes?: string };
-  const order = await pool.query('SELECT status FROM orders WHERE id = $1', [req.params.id]);
+  const order = await pool.query(
+    'SELECT status, quotation, product_type, warranty_period_months FROM orders WHERE id = $1',
+    [req.params.id]
+  );
   if (!order.rows[0]) { res.status(404).json({ success: false, data: null, error: 'Không tìm thấy đơn hàng' }); return; }
 
   const current = order.rows[0].status;
@@ -840,6 +844,11 @@ router.put('/:id/status', asyncHandler(async (req: Request, res: Response) => {
   }
   if (!STATUS_FLOW.includes(status)) {
     res.status(400).json({ success: false, data: null, error: 'Trạng thái không hợp lệ' });
+    return;
+  }
+
+  if (status === 'DA_GIAO' && order.rows[0].product_type !== 'BAO_HANH' && !(Number(order.rows[0].quotation) > 0)) {
+    res.status(400).json({ success: false, data: null, error: 'Vui lòng nhập báo giá trước khi chuyển sang trạng thái Đã giao' });
     return;
   }
 
@@ -871,8 +880,7 @@ router.put('/:id/status', asyncHandler(async (req: Request, res: Response) => {
   let warrantyUpdate = '';
   const updateParams: unknown[] = [status, req.params.id];
   if (status === 'DA_GIAO') {
-    const orderRow = await pool.query('SELECT warranty_period_months FROM orders WHERE id = $1', [req.params.id]);
-    const months = Number(orderRow.rows[0]?.warranty_period_months) || 12;
+    const months = Number(order.rows[0].warranty_period_months) || 12;
     updateParams.push(months);
     warrantyUpdate = `, warranty_end_date = CURRENT_DATE + ($${updateParams.length} * INTERVAL '1 month')`;
   }
