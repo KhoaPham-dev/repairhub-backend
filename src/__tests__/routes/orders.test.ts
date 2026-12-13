@@ -779,8 +779,7 @@ describe('PUT /api/orders/:id/status', () => {
   it('uses warranty_period_months from DB when transitioning to DA_GIAO', async () => {
     const updated = { id: 'o1', status: 'DA_GIAO' };
     mockQuery
-      .mockResolvedValueOnce({ rows: [{ status: 'SUA_XONG' }] })              // current order status
-      .mockResolvedValueOnce({ rows: [{ warranty_period_months: 6 }] })        // fetch warranty months
+      .mockResolvedValueOnce({ rows: [{ status: 'SUA_XONG', quotation: '500000', product_type: 'SAN_PHAM', warranty_period_months: 6 }] }) // current order
       .mockResolvedValueOnce({ rows: [] })                                     // UPDATE orders
       .mockResolvedValueOnce({ rows: [] })                                     // INSERT history
       .mockResolvedValueOnce({ rows: [updated] });                             // SELECT updated
@@ -800,8 +799,7 @@ describe('PUT /api/orders/:id/status', () => {
   it('allows DA_GIAO with neither notes nor an image, runs no order_images evidence query, and still applies warranty_end_date', async () => {
     const updated = { id: 'o1', status: 'DA_GIAO' };
     mockQuery
-      .mockResolvedValueOnce({ rows: [{ status: 'SUA_XONG' }] })              // current order status
-      .mockResolvedValueOnce({ rows: [{ warranty_period_months: 12 }] })       // fetch warranty months
+      .mockResolvedValueOnce({ rows: [{ status: 'SUA_XONG', quotation: '500000', product_type: 'SAN_PHAM', warranty_period_months: 12 }] }) // current order
       .mockResolvedValueOnce({ rows: [] })                                     // UPDATE orders
       .mockResolvedValueOnce({ rows: [] })                                     // INSERT history
       .mockResolvedValueOnce({ rows: [updated] });                             // SELECT updated
@@ -819,6 +817,48 @@ describe('PUT /api/orders/:id/status', () => {
       (call) => typeof call[0] === 'string' && call[0].includes('UPDATE orders')
     );
     expect(updateCall![0]).toContain('warranty_end_date');
+  });
+
+  it('blocks DA_GIAO when quotation is 0 and issues no UPDATE', async () => {
+    mockQuery.mockResolvedValueOnce({ rows: [{ status: 'SUA_XONG', quotation: '0', product_type: 'SAN_PHAM', warranty_period_months: 12 }] });
+    const res = await request(buildApp())
+      .put('/api/orders/o1/status')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'DA_GIAO' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('Vui lòng nhập báo giá trước khi chuyển sang trạng thái Đã giao');
+    const updateCall = mockQuery.mock.calls.find(
+      (call) => typeof call[0] === 'string' && call[0].includes('UPDATE orders')
+    );
+    expect(updateCall).toBeUndefined();
+  });
+
+  it('allows DA_GIAO for BAO_HANH orders with quotation 0', async () => {
+    const updated = { id: 'o1', status: 'DA_GIAO' };
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ status: 'SUA_XONG', quotation: '0', product_type: 'BAO_HANH', warranty_period_months: 12 }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [updated] });
+    const res = await request(buildApp())
+      .put('/api/orders/o1/status')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'DA_GIAO' });
+    expect(res.status).toBe(200);
+  });
+
+  it('does not require quotation for other statuses (DANG_SUA_CHUA with quotation 0)', async () => {
+    const updated = { id: 'o1', status: 'DANG_SUA_CHUA' };
+    mockQuery
+      .mockResolvedValueOnce({ rows: [{ status: 'TIEP_NHAN', quotation: '0', product_type: 'SAN_PHAM', warranty_period_months: 12 }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [updated] });
+    const res = await request(buildApp())
+      .put('/api/orders/o1/status')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'DANG_SUA_CHUA' });
+    expect(res.status).toBe(200);
   });
 
   it('rejects SUA_XONG without notes, and issues no image query', async () => {
